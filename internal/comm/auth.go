@@ -9,7 +9,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/google/go-github/v60/github"
+	"github.com/google/go-github/v72/github"
 )
 
 // tokenTransport injects a bearer token into HTTP requests.
