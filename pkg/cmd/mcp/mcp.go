@@ -1,0 +1,74 @@
+package mcp
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/bagtoad/gh-ask/internal/comm"
+	"github.com/bagtoad/gh-ask/internal/config"
+	internalmcp "github.com/bagtoad/gh-ask/internal/mcp"
+	"github.com/bagtoad/gh-ask/pkg/cmdutil"
+	"github.com/bagtoad/gh-ask/pkg/iostreams"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/spf13/cobra"
+)
+
+// MCPOptions holds the dependencies for the MCP command.
+type MCPOptions struct {
+	IO         *iostreams.IOStreams
+	Config     func() (*config.Config, error)
+	AuthToken  func() (string, error)
+	HttpClient func() (*http.Client, error)
+}
+
+// NewCmdMCP creates the "mcp" subcommand.
+func NewCmdMCP(f *cmdutil.Factory, runF func(*MCPOptions) error) *cobra.Command {
+	opts := &MCPOptions{
+		IO:         f.IOStreams,
+		Config:     f.Config,
+		AuthToken:  f.AuthToken,
+		HttpClient: f.HttpClient,
+	}
+
+	cmd := &cobra.Command{
+		Use:   "mcp",
+		Short: "Start MCP server for agent communication",
+		Annotations: map[string]string{
+			"hidden": "true",
+		},
+		Hidden: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if runF != nil {
+				return runF(opts)
+			}
+			return mcpRun(opts)
+		},
+	}
+	return cmd
+}
+
+func mcpRun(opts *MCPOptions) error {
+	commFactory := func() (comm.Communicator, error) {
+		cfg, err := opts.Config()
+		if err != nil {
+			return nil, err
+		}
+		httpClient, err := opts.HttpClient()
+		if err != nil {
+			return nil, err
+		}
+		owner, repo, err := comm.SplitRepo(cfg.Repo)
+		if err != nil {
+			return nil, err
+		}
+		identity := comm.Identity{Mode: "marker"}
+		if cfg.BotToken != "" {
+			identity.Mode = "bot"
+			identity.Mention = cfg.Mention
+		}
+		return comm.NewGitHubComm(httpClient, owner, repo, identity), nil
+	}
+
+	srv := internalmcp.NewServer(commFactory, opts.Config)
+	return srv.Run(context.Background(), &sdkmcp.StdioTransport{})
+}
