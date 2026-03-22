@@ -36,6 +36,15 @@ func NewCmdPost(f *cmdutil.Factory, runF func(*PostOptions) error) *cobra.Comman
 			if runF != nil {
 				return runF(opts)
 			}
+
+			if opts.Comm == nil {
+				c, err := buildComm(f)
+				if err != nil {
+					return err
+				}
+				opts.Comm = c
+			}
+
 			return postRun(opts)
 		},
 	}
@@ -62,6 +71,9 @@ func postRun(opts *PostOptions) error {
 		if err != nil {
 			return fmt.Errorf("creating issue: %w", err)
 		}
+		if issue == nil {
+			return fmt.Errorf("creating issue: received nil issue")
+		}
 		issueNum = issue.Number
 	}
 
@@ -72,4 +84,28 @@ func postRun(opts *PostOptions) error {
 
 	fmt.Fprintf(opts.IO.ErrOut, "✓ Notification posted on issue #%d\n", issueNum)
 	return nil
+}
+
+// buildComm creates a Communicator from Factory dependencies.
+func buildComm(f *cmdutil.Factory) (comm.Communicator, error) {
+	cfg, err := f.Config()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Repo == "" {
+		return nil, &cmdutil.ConfigError{Message: "repo not configured: run 'gh ask setup' first"}
+	}
+	owner, repo, err := comm.SplitRepo(cfg.Repo)
+	if err != nil {
+		return nil, fmt.Errorf("invalid repo %q: %w", cfg.Repo, err)
+	}
+	httpClient, err := f.HttpClient()
+	if err != nil {
+		return nil, err
+	}
+	identity := comm.Identity{Mode: "marker"}
+	if cfg.BotToken != "" {
+		identity = comm.Identity{Mode: "bot", BotLogin: "gh-ask-bot", Mention: cfg.Mention}
+	}
+	return comm.NewGitHubComm(httpClient, owner, repo, identity), nil
 }

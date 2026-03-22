@@ -34,6 +34,15 @@ func NewCmdStatus(f *cmdutil.Factory, runF func(*StatusOptions) error) *cobra.Co
 			if runF != nil {
 				return runF(opts)
 			}
+
+			if opts.Comm == nil {
+				c, err := buildComm(f)
+				if err != nil {
+					return err
+				}
+				opts.Comm = c
+			}
+
 			return statusRun(opts)
 		},
 	}
@@ -68,4 +77,28 @@ func statusRun(opts *StatusOptions) error {
 			issue.Number, issue.Title, issue.LastActivity.Format(time.RFC3339))
 	}
 	return nil
+}
+
+// buildComm creates a Communicator from Factory dependencies.
+func buildComm(f *cmdutil.Factory) (comm.Communicator, error) {
+	cfg, err := f.Config()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Repo == "" {
+		return nil, &cmdutil.ConfigError{Message: "not configured: run 'gh ask setup' first"}
+	}
+	owner, repo, err := comm.SplitRepo(cfg.Repo)
+	if err != nil {
+		return nil, fmt.Errorf("invalid repo %q: %w", cfg.Repo, err)
+	}
+	httpClient, err := f.HttpClient()
+	if err != nil {
+		return nil, err
+	}
+	identity := comm.Identity{Mode: "marker"}
+	if cfg.BotToken != "" {
+		identity = comm.Identity{Mode: "bot", BotLogin: "gh-ask-bot", Mention: cfg.Mention}
+	}
+	return comm.NewGitHubComm(httpClient, owner, repo, identity), nil
 }

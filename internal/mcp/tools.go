@@ -59,6 +59,10 @@ func registerTools(srv *sdkmcp.Server, commFactory func() (comm.Communicator, er
 
 func makeAskUser(commFactory func() (comm.Communicator, error), cfgLoader func() (*config.Config, error)) sdkmcp.ToolHandlerFor[askUserInput, any] {
 	return func(ctx context.Context, req *sdkmcp.CallToolRequest, in askUserInput) (*sdkmcp.CallToolResult, any, error) {
+		if strings.TrimSpace(in.Question) == "" {
+			return errResult("question must not be empty"), nil, nil
+		}
+
 		c, err := commFactory()
 		if err != nil {
 			return errResult(fmt.Sprintf("failed to create communicator: %v", err)), nil, nil
@@ -74,6 +78,9 @@ func makeAskUser(commFactory func() (comm.Communicator, error), cfgLoader func()
 			issue, createErr := c.CreateIssue(ctx, title, body)
 			if createErr != nil {
 				return errResult(fmt.Sprintf("failed to create issue: %v", createErr)), nil, nil
+			}
+			if issue == nil {
+				return errResult("failed to create issue: received nil issue"), nil, nil
 			}
 			issueNum = issue.Number
 		}
@@ -114,6 +121,10 @@ func makeAskUser(commFactory func() (comm.Communicator, error), cfgLoader func()
 
 func makeNotifyUser(commFactory func() (comm.Communicator, error)) sdkmcp.ToolHandlerFor[notifyUserInput, any] {
 	return func(ctx context.Context, req *sdkmcp.CallToolRequest, in notifyUserInput) (*sdkmcp.CallToolResult, any, error) {
+		if strings.TrimSpace(in.Message) == "" {
+			return errResult("message must not be empty"), nil, nil
+		}
+
 		c, err := commFactory()
 		if err != nil {
 			return errResult(fmt.Sprintf("failed to create communicator: %v", err)), nil, nil
@@ -125,6 +136,9 @@ func makeNotifyUser(commFactory func() (comm.Communicator, error)) sdkmcp.ToolHa
 			issue, createErr := c.CreateIssue(ctx, title, in.Message)
 			if createErr != nil {
 				return errResult(fmt.Sprintf("failed to create issue: %v", createErr)), nil, nil
+			}
+			if issue == nil {
+				return errResult("failed to create issue: received nil issue"), nil, nil
 			}
 			issueNum = issue.Number
 		}

@@ -54,7 +54,7 @@ func setupRun(opts *SetupOptions) error {
 	}
 
 	// 2. Prompt for repo name
-	repo, err := opts.Prompter.Input("Repository (owner/repo)", token+"/.ask")
+	repo, err := opts.Prompter.Input("Repository (owner/repo)", "owner/.ask")
 	if err != nil {
 		return err
 	}
