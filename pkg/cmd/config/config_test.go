@@ -18,7 +18,7 @@ func TestConfigRun_ViewConfig(t *testing.T) {
 	cfg := &internalconfig.Config{
 		Repo:     "user/.ask",
 		Timeout:  time.Hour,
-		BotToken: "secret",
+		BotLogin: "secret",
 		Mention:  "@bot",
 	}
 
@@ -34,7 +34,7 @@ func TestConfigRun_ViewConfig(t *testing.T) {
 	out := stdout.String()
 	assert.Contains(t, out, "repo: user/.ask")
 	assert.Contains(t, out, "timeout: 1h0m0s")
-	assert.Contains(t, out, "bot_token: secret")
+	assert.Contains(t, out, "bot_login: secret")
 	assert.Contains(t, out, "mention: @bot")
 }
 

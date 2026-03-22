@@ -49,7 +49,7 @@ func configRun(opts *ConfigOptions) error {
 	if len(opts.Args) == 0 {
 		fmt.Fprintf(opts.IO.Out, "repo: %s\n", cfg.Repo)
 		fmt.Fprintf(opts.IO.Out, "timeout: %s\n", cfg.Timeout)
-		fmt.Fprintf(opts.IO.Out, "bot_token: %s\n", cfg.BotToken)
+		fmt.Fprintf(opts.IO.Out, "bot_login: %s\n", cfg.BotLogin)
 		fmt.Fprintf(opts.IO.Out, "mention: %s\n", cfg.Mention)
 		return nil
 	}
@@ -71,12 +71,12 @@ func configRun(opts *ConfigOptions) error {
 			return fmt.Errorf("invalid timeout %q: %w", value, err)
 		}
 		cfg.Timeout = d
-	case "bot_token":
-		cfg.BotToken = value
+	case "bot_login":
+		cfg.BotLogin = value
 	case "mention":
 		cfg.Mention = value
 	default:
-		return fmt.Errorf("unknown config key %q; supported keys: repo, timeout, bot_token, mention", key)
+		return fmt.Errorf("unknown config key %q; supported keys: repo, timeout, bot_login, mention", key)
 	}
 
 	if err := internalconfig.Save(cfg); err != nil {

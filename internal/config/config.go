@@ -14,7 +14,7 @@ import (
 type Config struct {
 	Repo     string        `mapstructure:"repo"`
 	Timeout  time.Duration `mapstructure:"timeout"`
-	BotToken string        `mapstructure:"bot_token"`
+	BotLogin string        `mapstructure:"bot_login"`
 	Mention  string        `mapstructure:"mention"`
 }
 
@@ -25,7 +25,7 @@ func Load() (*Config, error) {
 
 	v.SetDefault("repo", "")
 	v.SetDefault("timeout", time.Hour)
-	v.SetDefault("bot_token", "")
+	v.SetDefault("bot_login", "")
 	v.SetDefault("mention", "")
 
 	v.SetConfigName("config")
@@ -66,7 +66,7 @@ func Save(cfg *Config) error {
 
 	v.Set("repo", cfg.Repo)
 	v.Set("timeout", cfg.Timeout)
-	v.Set("bot_token", cfg.BotToken)
+	v.Set("bot_login", cfg.BotLogin)
 	v.Set("mention", cfg.Mention)
 
 	if err := v.WriteConfig(); err != nil {

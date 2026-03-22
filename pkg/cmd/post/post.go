@@ -3,6 +3,7 @@ package post
 import (
 	"context"
 	"fmt"
+	"net/http"
 
 	"github.com/bagtoad/gh-ask/internal/comm"
 	"github.com/bagtoad/gh-ask/internal/config"
@@ -99,13 +100,23 @@ func buildComm(f *cmdutil.Factory) (comm.Communicator, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid repo %q: %w", cfg.Repo, err)
 	}
-	httpClient, err := f.HttpClient()
-	if err != nil {
-		return nil, err
-	}
+
+	var httpClient *http.Client
 	identity := comm.Identity{Mode: "marker"}
-	if cfg.BotToken != "" {
-		identity = comm.Identity{Mode: "bot", BotLogin: "gh-ask-bot", Mention: cfg.Mention}
+
+	if cfg.BotLogin != "" {
+		botToken, tokenErr := comm.TokenForUser(cfg.BotLogin)
+		if tokenErr != nil {
+			return nil, fmt.Errorf("bot auth: %w", tokenErr)
+		}
+		httpClient = comm.TokenHTTPClient(botToken)
+		identity = comm.Identity{Mode: "bot", BotLogin: cfg.BotLogin, Mention: cfg.Mention}
+	} else {
+		httpClient, err = f.HttpClient()
+		if err != nil {
+			return nil, err
+		}
 	}
+
 	return comm.NewGitHubComm(httpClient, owner, repo, identity), nil
 }

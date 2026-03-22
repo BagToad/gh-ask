@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	"github.com/bagtoad/gh-ask/internal/comm"
@@ -53,19 +54,28 @@ func mcpRun(opts *MCPOptions) error {
 		if err != nil {
 			return nil, err
 		}
-		httpClient, err := opts.HttpClient()
-		if err != nil {
-			return nil, err
-		}
 		owner, repo, err := comm.SplitRepo(cfg.Repo)
 		if err != nil {
 			return nil, err
 		}
+
+		var httpClient *http.Client
 		identity := comm.Identity{Mode: "marker"}
-		if cfg.BotToken != "" {
-			identity.Mode = "bot"
-			identity.Mention = cfg.Mention
+
+		if cfg.BotLogin != "" {
+			botToken, tokenErr := comm.TokenForUser(cfg.BotLogin)
+			if tokenErr != nil {
+				return nil, fmt.Errorf("bot auth: %w", tokenErr)
+			}
+			httpClient = comm.TokenHTTPClient(botToken)
+			identity = comm.Identity{Mode: "bot", BotLogin: cfg.BotLogin, Mention: cfg.Mention}
+		} else {
+			httpClient, err = opts.HttpClient()
+			if err != nil {
+				return nil, err
+			}
 		}
+
 		return comm.NewGitHubComm(httpClient, owner, repo, identity), nil
 	}
 

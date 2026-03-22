@@ -113,7 +113,7 @@ Config file: `~/.config/gh-ask/config.yaml` (or `$XDG_CONFIG_HOME/gh-ask/config.
 |-----|-------------|---------|
 | `repo` | GitHub repo for communication (`owner/repo`) | — |
 | `timeout` | How long `ask` waits for a reply | `1h` |
-| `bot_token` | Token for bot identity mode | — |
+| `bot_login` | GitHub username of bot account for bot mode | — |
 | `mention` | Username to @mention in bot mode | — |
 
 All keys can be set via environment variables with the `GH_ASK_` prefix:
@@ -135,7 +135,11 @@ gh-ask supports two modes for distinguishing agent messages from human replies:
 Set bot mode:
 
 ```sh
-gh ask config set bot_token ghp_...
+# First, log in with the bot account:
+gh auth login  # authenticate as the bot user
+
+# Then configure gh-ask to use it:
+gh ask config set bot_login MyBotAccount
 gh ask config set mention yourusername
 ```
 

@@ -3,6 +3,7 @@ package ask
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/bagtoad/gh-ask/internal/comm"
@@ -109,6 +110,7 @@ func askRun(opts *AskOptions) error {
 }
 
 // buildComm creates a Communicator from Factory dependencies.
+// In bot mode, the bot_token is used for API auth (not the user's gh token).
 func buildComm(f *cmdutil.Factory) (comm.Communicator, error) {
 	cfg, err := f.Config()
 	if err != nil {
@@ -121,13 +123,25 @@ func buildComm(f *cmdutil.Factory) (comm.Communicator, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid repo %q: %w", cfg.Repo, err)
 	}
-	httpClient, err := f.HttpClient()
-	if err != nil {
-		return nil, err
-	}
+
+	var httpClient *http.Client
 	identity := comm.Identity{Mode: "marker"}
-	if cfg.BotToken != "" {
-		identity = comm.Identity{Mode: "bot", BotLogin: "gh-ask-bot", Mention: cfg.Mention}
+
+	if cfg.BotLogin != "" {
+		// Bot mode: resolve token from gh's secure keyring via the bot's username
+		botToken, tokenErr := comm.TokenForUser(cfg.BotLogin)
+		if tokenErr != nil {
+			return nil, fmt.Errorf("bot auth: %w", tokenErr)
+		}
+		httpClient = comm.TokenHTTPClient(botToken)
+		identity = comm.Identity{Mode: "bot", BotLogin: cfg.BotLogin, Mention: cfg.Mention}
+	} else {
+		// Marker mode: use the user's gh auth token
+		httpClient, err = f.HttpClient()
+		if err != nil {
+			return nil, err
+		}
 	}
+
 	return comm.NewGitHubComm(httpClient, owner, repo, identity), nil
 }

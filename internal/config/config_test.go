@@ -28,7 +28,7 @@ func TestLoad(t *testing.T) {
 				t.Helper()
 				assert.Equal(t, "", cfg.Repo)
 				assert.Equal(t, time.Hour, cfg.Timeout)
-				assert.Equal(t, "", cfg.BotToken)
+				assert.Equal(t, "", cfg.BotLogin)
 				assert.Equal(t, "", cfg.Mention)
 			},
 		},
@@ -40,7 +40,7 @@ func TestLoad(t *testing.T) {
 				cfgDir := filepath.Join(dir, "gh-ask")
 				require.NoError(t, os.MkdirAll(cfgDir, 0o755))
 
-				data := []byte("repo: owner/repo\ntimeout: 30m\nbot_token: secret\nmention: \"@bot\"\n")
+				data := []byte("repo: owner/repo\ntimeout: 30m\nbot_login: secret\nmention: \"@bot\"\n")
 				require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.yaml"), data, 0o644))
 
 				t.Setenv("XDG_CONFIG_HOME", dir)
@@ -49,7 +49,7 @@ func TestLoad(t *testing.T) {
 				t.Helper()
 				assert.Equal(t, "owner/repo", cfg.Repo)
 				assert.Equal(t, 30*time.Minute, cfg.Timeout)
-				assert.Equal(t, "secret", cfg.BotToken)
+				assert.Equal(t, "secret", cfg.BotLogin)
 				assert.Equal(t, "@bot", cfg.Mention)
 			},
 		},
@@ -107,7 +107,7 @@ func TestSaveAndReload(t *testing.T) {
 	original := &Config{
 		Repo:     "myorg/myrepo",
 		Timeout:  15 * time.Minute,
-		BotToken: "tok_123",
+		BotLogin: "tok_123",
 		Mention:  "@helper",
 	}
 
@@ -123,6 +123,6 @@ func TestSaveAndReload(t *testing.T) {
 
 	assert.Equal(t, original.Repo, loaded.Repo)
 	assert.Equal(t, original.Timeout, loaded.Timeout)
-	assert.Equal(t, original.BotToken, loaded.BotToken)
+	assert.Equal(t, original.BotLogin, loaded.BotLogin)
 	assert.Equal(t, original.Mention, loaded.Mention)
 }
