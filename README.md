@@ -130,7 +130,7 @@ gh-ask supports two modes for distinguishing agent messages from human replies:
 | Mode | How it works | When to use |
 |------|-------------|-------------|
 | **Marker** (default) | Embeds a hidden HTML comment (`<!-- gh-ask-agent -->`) in agent posts | Single-user setup; your personal `gh` token |
-| **Bot** | Uses a separate bot token + @mentions | Team setups where multiple people reply |
+| **Bot** | Uses a separate GitHub account + @mentions you | Better push notifications; the bot's @mention triggers GitHub Mobile alerts |
 
 Set bot mode:
 
@@ -151,6 +151,7 @@ gh-ask uses GitHub Issues as the transport layer. This means:
 - **Private repos** — use a private repo and only you (and your agent) can see the conversation
 - **No new trust boundary** — if you already trust GitHub with your code, no additional surface area
 - **Existing auth** — uses your `gh` CLI token; no new credentials to manage
+- **No tokens in config** — bot mode resolves tokens at runtime via `gh auth token --user`, leveraging gh's secure OS keyring
 - **No webhooks or servers** — the agent polls; nothing is exposed to the internet
 
 ## Development
