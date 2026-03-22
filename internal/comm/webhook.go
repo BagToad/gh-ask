@@ -180,13 +180,14 @@ func waitForReplyViaWebhook(
 		return "", fmt.Errorf("webhook relay: no ws_url returned (is this a GitHub.com repo?)")
 	}
 
-	if err := activateWebhook(ctx, whClient, hook.URL, authToken); err != nil {
-		return "", err
+	activateFn := func() error {
+		return activateWebhook(ctx, whClient, hook.URL, authToken)
 	}
 
 	deadlineTime := time.Now().Add(timeout)
 
-	// Retry loop matching gh-webhook's reconnection pattern.
+	// Retry loop matching gh-webhook's reconnection pattern:
+	// connect WebSocket first, then activate the hook.
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
 			if time.Now().After(deadlineTime) {
@@ -200,7 +201,7 @@ func waitForReplyViaWebhook(
 			time.Sleep(5 * time.Second)
 		}
 
-		reply, err := listenForReply(ctx, deadlineTime, hook.WsURL, authToken, issueNum, afterCommentID, identity)
+		reply, err := listenForReply(ctx, deadlineTime, hook.WsURL, authToken, activateFn, issueNum, afterCommentID, identity)
 		if err != nil {
 			if time.Now().After(deadlineTime) {
 				return "", fmt.Errorf("timed out waiting for reply on issue #%d", issueNum)
@@ -217,14 +218,19 @@ func waitForReplyViaWebhook(
 	return "", fmt.Errorf("webhook relay connection failed after 3 attempts for issue #%d", issueNum)
 }
 
-func listenForReply(ctx context.Context, deadlineTime time.Time, wsURL, authToken string, issueNum int, afterCommentID int64, identity Identity) (string, error) {
+func listenForReply(ctx context.Context, deadlineTime time.Time, wsURL, authToken string, activateFn func() error, issueNum int, afterCommentID int64, identity Identity) (string, error) {
 	conn, err := dialWS(wsURL, authToken)
 	if err != nil {
 		return "", fmt.Errorf("connecting to webhook relay: %w", err)
 	}
 	defer conn.Close()
 
-	// Gorilla's ReadJSON doesn't respect context, so set a read deadline
+	// Activate the hook AFTER connecting (matching gh-webhook's flow).
+	if err := activateFn(); err != nil {
+		return "", err
+	}
+
+	// Gorilla's ReadJSON doesn't respect context, so set a read deadline.
 	// that aligns with our timeout. The goroutine watches for context
 	// cancellation to close the connection early.
 	conn.SetReadDeadline(deadlineTime)
