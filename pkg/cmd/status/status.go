@@ -104,12 +104,18 @@ func buildComm(f *cmdutil.Factory) (comm.Communicator, error) {
 		}
 		httpClient = comm.TokenHTTPClient(botToken)
 		identity = comm.Identity{Mode: "bot", BotLogin: cfg.BotLogin, Mention: cfg.Mention}
-	} else {
-		httpClient, err = f.HttpClient()
-		if err != nil {
-			return nil, err
-		}
+
+		return comm.NewGitHubComm(httpClient, botToken, owner, repo, identity), nil
 	}
 
-	return comm.NewGitHubComm(httpClient, owner, repo, identity), nil
+	httpClient, err = f.HttpClient()
+	if err != nil {
+		return nil, err
+	}
+	authToken, err := f.AuthToken()
+	if err != nil {
+		return nil, fmt.Errorf("auth token: %w", err)
+	}
+
+	return comm.NewGitHubComm(httpClient, authToken, owner, repo, identity), nil
 }

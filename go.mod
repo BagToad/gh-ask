@@ -4,6 +4,7 @@ go 1.25.5
 
 require (
 	github.com/cli/go-gh/v2 v2.13.0
+	github.com/coder/websocket v1.8.14
 	github.com/google/go-github/v72 v72.0.0
 	github.com/mattn/go-isatty v0.0.20
 	github.com/modelcontextprotocol/go-sdk v1.4.1

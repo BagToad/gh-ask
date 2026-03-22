@@ -4,17 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/bagtoad/gh-ask/pkg/httpmock"
+	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func newTestComm(reg *httpmock.Registry, identity Identity) *GitHubComm {
 	httpClient := &http.Client{Transport: reg}
-	return NewGitHubComm(httpClient, "testowner", "testrepo", identity)
+	return NewGitHubComm(httpClient, "test-token", "testowner", "testrepo", identity)
 }
 
 func markerIdentity() Identity {
@@ -191,82 +194,198 @@ func TestSplitRepo(t *testing.T) {
 	}
 }
 
+// --- isAgentWebhookComment unit tests ---
+
+func TestIsAgentWebhookComment_MarkerMode(t *testing.T) {
+	id := Identity{Mode: "marker", Marker: defaultMarker}
+	agentEv := webhookEvent{}
+	agentEv.Comment.Body = defaultMarker + "\nagent response"
+	agentEv.Comment.User.Login = "someone"
+	assert.True(t, isAgentWebhookComment(agentEv, id))
+
+	userEv := webhookEvent{}
+	userEv.Comment.Body = "user reply"
+	userEv.Comment.User.Login = "someone"
+	assert.False(t, isAgentWebhookComment(userEv, id))
+}
+
+func TestIsAgentWebhookComment_BotMode(t *testing.T) {
+	id := Identity{Mode: "bot", BotLogin: "my-bot"}
+	botEv := webhookEvent{}
+	botEv.Comment.Body = "bot response"
+	botEv.Comment.User.Login = "my-bot"
+	assert.True(t, isAgentWebhookComment(botEv, id))
+
+	userEv := webhookEvent{}
+	userEv.Comment.Body = "human reply"
+	userEv.Comment.User.Login = "human-user"
+	assert.False(t, isAgentWebhookComment(userEv, id))
+}
+
+// --- WebSocket-based WaitForReply integration tests ---
+
+// webhookTestServer creates an httptest.Server that simulates the GitHub
+// webhook create/activate/delete endpoints plus a WebSocket relay.
+// sendEvents is called in a goroutine after the webhook is activated (PATCH);
+// it should write events to the connection and then block until the client disconnects.
+func webhookTestServer(t *testing.T, sendEvents func(conn *websocket.Conn)) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+
+	var srv *httptest.Server
+	activated := make(chan struct{})
+	var wsConn *websocket.Conn
+
+	mux.HandleFunc("/repos/testowner/testrepo/hooks", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "bad method", http.StatusMethodNotAllowed)
+			return
+		}
+		hookURL := srv.URL + "/repos/testowner/testrepo/hooks/1"
+		wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(hookResponse{ID: 1, URL: hookURL, WsURL: wsURL})
+	})
+
+	mux.HandleFunc("/repos/testowner/testrepo/hooks/1", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPatch:
+			w.WriteHeader(http.StatusOK)
+			w.Write([]byte(`{}`))
+			// Signal that the webhook is active, so events can be sent.
+			select {
+			case <-activated:
+			default:
+				close(activated)
+			}
+		case http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.Error(w, "bad method", http.StatusMethodNotAllowed)
+		}
+	})
+
+	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Logf("ws accept error: %v", err)
+			return
+		}
+		wsConn = conn
+		defer conn.CloseNow()
+		// Wait until the webhook is activated before sending events.
+		<-activated
+		sendEvents(conn)
+	})
+
+	srv = httptest.NewServer(mux)
+	t.Cleanup(func() {
+		srv.Close()
+		if wsConn != nil {
+			wsConn.CloseNow()
+		}
+	})
+	return srv
+}
+
 func TestWaitForReply_MarkerMode(t *testing.T) {
-	reg := &httpmock.Registry{}
+	ev := webhookEvent{}
+	ev.Action = "created"
+	ev.Issue.Number = 1
+	ev.Comment.ID = 51
+	ev.Comment.Body = "user reply"
+	ev.Comment.User.Login = "someone"
 
-	// First poll: only the agent's own comment (has marker), no user reply yet.
-	reg.Register(
-		httpmock.REST("GET", "repos/testowner/testrepo/issues/1/comments"),
-		httpmock.JSONResponse([]map[string]interface{}{
-			{
-				"id":   int64(50),
-				"body": defaultMarker + "\nagent response",
-				"user": map[string]interface{}{"login": "someone"},
-			},
-		}),
+	srv := webhookTestServer(t, func(conn *websocket.Conn) {
+		body, _ := json.Marshal(ev)
+		env := wsEnvelope{Header: http.Header{}, Body: body}
+		data, _ := json.Marshal(env)
+		conn.Write(context.Background(), websocket.MessageText, data)
+		// Read ack, then block until client disconnects
+		conn.Read(context.Background())
+		conn.Read(context.Background())
+	})
+
+	identity := markerIdentity()
+	reply, err := waitForReplyViaWebhook(
+		context.Background(), srv.Client(),
+		srv.URL, "testowner", "testrepo", "test-token",
+		1, 49, identity, 5*time.Second,
 	)
-	// Second poll: agent comment + new user reply.
-	reg.Register(
-		httpmock.REST("GET", "repos/testowner/testrepo/issues/1/comments"),
-		httpmock.JSONResponse([]map[string]interface{}{
-			{
-				"id":   int64(50),
-				"body": defaultMarker + "\nagent response",
-				"user": map[string]interface{}{"login": "someone"},
-			},
-			{
-				"id":   int64(51),
-				"body": "user reply",
-				"user": map[string]interface{}{"login": "someone"},
-			},
-		}),
-	)
-
-	gc := newTestComm(reg, markerIdentity())
-	gc.pollInterval = 10 * time.Millisecond
-
-	reply, err := gc.WaitForReply(context.Background(), 1, 49, 2*time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, "user reply", reply)
-	reg.Verify(t)
 }
 
 func TestWaitForReply_BotMode(t *testing.T) {
-	reg := &httpmock.Registry{}
+	// First event: the bot's own comment (should be skipped)
+	botEv := webhookEvent{}
+	botEv.Action = "created"
+	botEv.Issue.Number = 1
+	botEv.Comment.ID = 50
+	botEv.Comment.Body = "bot response"
+	botEv.Comment.User.Login = "my-bot"
 
-	// First poll: only the bot's comment, no user reply yet.
-	reg.Register(
-		httpmock.REST("GET", "repos/testowner/testrepo/issues/1/comments"),
-		httpmock.JSONResponse([]map[string]interface{}{
-			{
-				"id":   int64(50),
-				"body": "bot response",
-				"user": map[string]interface{}{"login": "my-bot"},
-			},
-		}),
+	// Second event: the human's reply (should be returned)
+	humanEv := webhookEvent{}
+	humanEv.Action = "created"
+	humanEv.Issue.Number = 1
+	humanEv.Comment.ID = 51
+	humanEv.Comment.Body = "human reply"
+	humanEv.Comment.User.Login = "human-user"
+
+	srv := webhookTestServer(t, func(conn *websocket.Conn) {
+		ctx := context.Background()
+		for _, ev := range []webhookEvent{botEv, humanEv} {
+			body, _ := json.Marshal(ev)
+			env := wsEnvelope{Header: http.Header{}, Body: body}
+			data, _ := json.Marshal(env)
+			conn.Write(ctx, websocket.MessageText, data)
+			conn.Read(ctx) // read ack
+		}
+		// Block until client disconnects
+		conn.Read(ctx)
+	})
+
+	identity := botIdentity()
+	reply, err := waitForReplyViaWebhook(
+		context.Background(), srv.Client(),
+		srv.URL, "testowner", "testrepo", "test-token",
+		1, 49, identity, 5*time.Second,
 	)
-	// Second poll: bot comment + new user reply.
-	reg.Register(
-		httpmock.REST("GET", "repos/testowner/testrepo/issues/1/comments"),
-		httpmock.JSONResponse([]map[string]interface{}{
-			{
-				"id":   int64(50),
-				"body": "bot response",
-				"user": map[string]interface{}{"login": "my-bot"},
-			},
-			{
-				"id":   int64(51),
-				"body": "human reply",
-				"user": map[string]interface{}{"login": "human-user"},
-			},
-		}),
-	)
-
-	gc := newTestComm(reg, botIdentity())
-	gc.pollInterval = 10 * time.Millisecond
-
-	reply, err := gc.WaitForReply(context.Background(), 1, 49, 2*time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, "human reply", reply)
-	reg.Verify(t)
+}
+
+func TestWaitForReply_Timeout(t *testing.T) {
+	// WebSocket sends no matching events — should time out
+	srv := webhookTestServer(t, func(conn *websocket.Conn) {
+		// Send an event for a different issue (won't match)
+		ev := webhookEvent{}
+		ev.Action = "created"
+		ev.Issue.Number = 999
+		ev.Comment.ID = 51
+		ev.Comment.Body = "wrong issue"
+		ev.Comment.User.Login = "someone"
+
+		body, _ := json.Marshal(ev)
+		env := wsEnvelope{Header: http.Header{}, Body: body}
+		data, _ := json.Marshal(env)
+		conn.Write(context.Background(), websocket.MessageText, data)
+		// Hold the connection open until the client disconnects
+		for {
+			_, _, err := conn.Read(context.Background())
+			if err != nil {
+				return
+			}
+		}
+	})
+
+	identity := markerIdentity()
+	_, err := waitForReplyViaWebhook(
+		context.Background(), srv.Client(),
+		srv.URL, "testowner", "testrepo", "test-token",
+		1, 49, identity, 200*time.Millisecond,
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "timed out")
 }

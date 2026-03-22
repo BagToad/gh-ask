@@ -69,14 +69,20 @@ func mcpRun(opts *MCPOptions) error {
 			}
 			httpClient = comm.TokenHTTPClient(botToken)
 			identity = comm.Identity{Mode: "bot", BotLogin: cfg.BotLogin, Mention: cfg.Mention}
-		} else {
-			httpClient, err = opts.HttpClient()
-			if err != nil {
-				return nil, err
-			}
+
+			return comm.NewGitHubComm(httpClient, botToken, owner, repo, identity), nil
 		}
 
-		return comm.NewGitHubComm(httpClient, owner, repo, identity), nil
+		httpClient, err = opts.HttpClient()
+		if err != nil {
+			return nil, err
+		}
+		authToken, err := opts.AuthToken()
+		if err != nil {
+			return nil, fmt.Errorf("auth token: %w", err)
+		}
+
+		return comm.NewGitHubComm(httpClient, authToken, owner, repo, identity), nil
 	}
 
 	srv := internalmcp.NewServer(commFactory, opts.Config)

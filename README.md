@@ -2,7 +2,7 @@
 
 Agent ↔ human communication via GitHub Issues.
 
-Agents ask questions by creating GitHub Issues. You reply from GitHub Mobile (or web). No new apps, accounts, or infrastructure — just GitHub.
+Agents ask questions by creating GitHub Issues. You reply from GitHub Mobile (or web).
 
 ## How it works
 
@@ -22,10 +22,10 @@ GitHub Mobile ──────── push notification 📱
 You reply ──────────── comment on the issue
   │
   ▼
-gh-ask polls ────────── returns reply to agent
+gh-ask listens via webhook ── returns reply to agent
 ```
 
-The agent posts a question as an issue comment, then polls for your reply. When you respond (from your phone, desktop, or anywhere), the reply flows back to the agent.
+The agent posts a question as an issue comment, then listens via a webhook relay for your reply. When you respond (from your phone, desktop, or anywhere), the reply flows back to the agent in real time.
 
 ## Installation
 
@@ -152,7 +152,7 @@ gh-ask uses GitHub Issues as the transport layer. This means:
 - **No new trust boundary** — if you already trust GitHub with your code, no additional surface area
 - **Existing auth** — uses your `gh` CLI token; no new credentials to manage
 - **No tokens in config** — bot mode resolves tokens at runtime via `gh auth token --user`, leveraging gh's secure OS keyring
-- **No webhooks or servers** — the agent polls; nothing is exposed to the internet
+- **Ephemeral webhooks** — the CLI creates a short-lived webhook relay for real-time replies and tears it down immediately after use
 
 ## Development
 

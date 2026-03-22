@@ -11,7 +11,7 @@ import (
 )
 
 const defaultMarker = "<!-- gh-ask-agent -->"
-const defaultPollInterval = 5 * time.Second
+const defaultAPIBase = "https://api.github.com"
 
 // Identity determines how agent comments are distinguished from user comments.
 type Identity struct {
@@ -23,24 +23,28 @@ type Identity struct {
 
 // GitHubComm implements Communicator using the GitHub Issues API.
 type GitHubComm struct {
-	client       *github.Client
-	owner        string
-	repo         string
-	identity     Identity
-	pollInterval time.Duration
+	client     *github.Client
+	httpClient *http.Client
+	authToken  string
+	apiBase    string
+	owner      string
+	repo       string
+	identity   Identity
 }
 
 // NewGitHubComm creates a GitHubComm with the given HTTP client and repo details.
-func NewGitHubComm(httpClient *http.Client, owner, repo string, identity Identity) *GitHubComm {
+func NewGitHubComm(httpClient *http.Client, authToken, owner, repo string, identity Identity) *GitHubComm {
 	if identity.Marker == "" {
 		identity.Marker = defaultMarker
 	}
 	return &GitHubComm{
-		client:       github.NewClient(httpClient),
-		owner:        owner,
-		repo:         repo,
-		identity:     identity,
-		pollInterval: defaultPollInterval,
+		client:     github.NewClient(httpClient),
+		httpClient: httpClient,
+		authToken:  authToken,
+		apiBase:    defaultAPIBase,
+		owner:      owner,
+		repo:       repo,
+		identity:   identity,
 	}
 }
 
@@ -106,56 +110,7 @@ func (g *GitHubComm) CloseIssue(ctx context.Context, issueNum int) error {
 }
 
 func (g *GitHubComm) WaitForReply(ctx context.Context, issueNum int, afterCommentID int64, timeout time.Duration) (string, error) {
-	deadline := time.After(timeout)
-	ticker := time.NewTicker(g.pollInterval)
-	defer ticker.Stop()
-
-	for {
-		body, found, err := g.checkForReply(ctx, issueNum, afterCommentID)
-		if err != nil {
-			return "", err
-		}
-		if found {
-			return body, nil
-		}
-
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-deadline:
-			return "", fmt.Errorf("timed out waiting for reply on issue #%d", issueNum)
-		case <-ticker.C:
-		}
-	}
-}
-
-func (g *GitHubComm) checkForReply(ctx context.Context, issueNum int, afterCommentID int64) (string, bool, error) {
-	comments, _, err := g.client.Issues.ListComments(ctx, g.owner, g.repo, issueNum, nil)
-	if err != nil {
-		return "", false, fmt.Errorf("listing comments on issue #%d: %w", issueNum, err)
-	}
-
-	for _, c := range comments {
-		if c.GetID() <= afterCommentID {
-			continue
-		}
-		if g.isAgentComment(c) {
-			continue
-		}
-		return c.GetBody(), true, nil
-	}
-	return "", false, nil
-}
-
-func (g *GitHubComm) isAgentComment(c *github.IssueComment) bool {
-	switch g.identity.Mode {
-	case "marker":
-		return strings.Contains(c.GetBody(), g.identity.Marker)
-	case "bot":
-		return c.GetUser().GetLogin() == g.identity.BotLogin
-	default:
-		return false
-	}
+	return waitForReplyViaWebhook(ctx, g.httpClient, g.apiBase, g.owner, g.repo, g.authToken, issueNum, afterCommentID, g.identity, timeout)
 }
 
 func (g *GitHubComm) prepareCommentBody(body string) string {
