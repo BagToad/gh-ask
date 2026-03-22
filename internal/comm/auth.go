@@ -57,9 +57,11 @@ func TokenForUser(login, host string) (string, error) {
 	// Retrieve the token directly — gh auth token will error if the
 	// account isn't logged in, so separate validation is unnecessary.
 	cmd := exec.Command(ghExe, "auth", "token", "--user", login, "--hostname", host)
-	out, err := cmd.CombinedOutput()
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("failed to get token for %q on %s (is this account logged in with 'gh auth login'?): %s", login, host, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("failed to get token for %q on %s (is this account logged in with 'gh auth login'?): %s", login, host, strings.TrimSpace(stderr.String()))
 	}
 	token := strings.TrimSpace(string(out))
 	if token == "" {
