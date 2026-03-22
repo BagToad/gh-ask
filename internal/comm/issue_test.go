@@ -2,6 +2,7 @@ package comm
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -291,7 +292,7 @@ func TestWaitForReply_MarkerMode(t *testing.T) {
 
 	srv := webhookTestServer(t, func(conn *gorillaWS.Conn) {
 		body, _ := json.Marshal(ev)
-		env := wsEventReceived{Header: http.Header{}, Body: body}
+		env := wsEventReceived{Header: http.Header{}, Body: base64.StdEncoding.EncodeToString(body)}
 		conn.WriteJSON(env)
 		// Read ack then block
 		var ack wsEventResponse
@@ -328,7 +329,7 @@ func TestWaitForReply_BotMode(t *testing.T) {
 		var ack wsEventResponse
 		for _, event := range []webhookEvent{botEv, humanEv} {
 			body, _ := json.Marshal(event)
-			env := wsEventReceived{Header: http.Header{}, Body: body}
+			env := wsEventReceived{Header: http.Header{}, Body: base64.StdEncoding.EncodeToString(body)}
 			conn.WriteJSON(env)
 			conn.ReadJSON(&ack)
 		}
@@ -355,7 +356,7 @@ func TestWaitForReply_Timeout(t *testing.T) {
 		ev.Comment.User.Login = "someone"
 
 		body, _ := json.Marshal(ev)
-		env := wsEventReceived{Header: http.Header{}, Body: body}
+		env := wsEventReceived{Header: http.Header{}, Body: base64.StdEncoding.EncodeToString(body)}
 		_ = conn.WriteJSON(env)
 		// Hold connection open but respect a read deadline so test can exit
 		conn.SetReadDeadline(time.Now().Add(5 * time.Second))

@@ -3,6 +3,7 @@ package comm
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,9 +15,10 @@ import (
 )
 
 // wsEventReceived matches the format GitHub's webhook relay sends.
+// Body is a base64-encoded JSON string containing the event payload.
 type wsEventReceived struct {
 	Header http.Header
-	Body   json.RawMessage
+	Body   string
 }
 
 // wsEventResponse is the ack sent back to the relay.
@@ -259,9 +261,15 @@ func listenForReply(ctx context.Context, deadlineTime time.Time, wsURL, authToke
 			return "", err
 		}
 
-		// Parse the event body.
+		// Decode the base64-encoded event body.
+		bodyBytes, decErr := base64.StdEncoding.DecodeString(ev.Body)
+		if decErr != nil {
+			_ = conn.WriteJSON(&wsEventResponse{Status: 200, Header: make(http.Header), Body: []byte("OK")})
+			continue
+		}
+
 		var event webhookEvent
-		if err := json.Unmarshal(ev.Body, &event); err != nil {
+		if err := json.Unmarshal(bodyBytes, &event); err != nil {
 			_ = conn.WriteJSON(&wsEventResponse{Status: 200, Header: make(http.Header), Body: []byte("OK")})
 			continue
 		}
