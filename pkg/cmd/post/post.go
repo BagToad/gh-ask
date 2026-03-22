@@ -1,0 +1,75 @@
+package post
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/bagtoad/gh-ask/internal/comm"
+	"github.com/bagtoad/gh-ask/internal/config"
+	"github.com/bagtoad/gh-ask/pkg/cmdutil"
+	"github.com/bagtoad/gh-ask/pkg/iostreams"
+	"github.com/spf13/cobra"
+)
+
+type PostOptions struct {
+	IO     *iostreams.IOStreams
+	Config func() (*config.Config, error)
+	Comm   comm.Communicator
+
+	Message string
+	IssueID int
+}
+
+func NewCmdPost(f *cmdutil.Factory, runF func(*PostOptions) error) *cobra.Command {
+	opts := &PostOptions{
+		IO:     f.IOStreams,
+		Config: f.Config,
+	}
+
+	cmd := &cobra.Command{
+		Use:   "post <message>",
+		Short: "Send a notification without waiting for a reply",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			opts.Message = args[0]
+
+			if runF != nil {
+				return runF(opts)
+			}
+			return postRun(opts)
+		},
+	}
+
+	cmd.Flags().IntVarP(&opts.IssueID, "issue", "i", 0, "Issue number to post on")
+
+	return cmd
+}
+
+func postRun(opts *PostOptions) error {
+	cfg, err := opts.Config()
+	if err != nil {
+		return err
+	}
+	if cfg.Repo == "" {
+		return &cmdutil.ConfigError{Message: "repo not configured: run 'gh ask setup' first"}
+	}
+
+	ctx := context.Background()
+	issueNum := opts.IssueID
+
+	if issueNum == 0 {
+		issue, err := opts.Comm.CreateIssue(ctx, "📢 Agent Notification", "Agent communication thread")
+		if err != nil {
+			return fmt.Errorf("creating issue: %w", err)
+		}
+		issueNum = issue.Number
+	}
+
+	_, err = opts.Comm.PostComment(ctx, issueNum, opts.Message)
+	if err != nil {
+		return fmt.Errorf("posting comment: %w", err)
+	}
+
+	fmt.Fprintf(opts.IO.ErrOut, "✓ Notification posted on issue #%d\n", issueNum)
+	return nil
+}
