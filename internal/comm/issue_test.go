@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/bagtoad/gh-ask/pkg/httpmock"
-	"github.com/coder/websocket"
+	gorillaWS "github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -228,13 +228,14 @@ func TestIsAgentWebhookComment_BotMode(t *testing.T) {
 // webhook create/activate/delete endpoints plus a WebSocket relay.
 // sendEvents is called in a goroutine after the webhook is activated (PATCH);
 // it should write events to the connection and then block until the client disconnects.
-func webhookTestServer(t *testing.T, sendEvents func(conn *websocket.Conn)) *httptest.Server {
+func webhookTestServer(t *testing.T, sendEvents func(conn *gorillaWS.Conn)) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
 
 	var srv *httptest.Server
 	activated := make(chan struct{})
-	var wsConn *websocket.Conn
+
+	upgrader := gorillaWS.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
 
 	mux.HandleFunc("/repos/testowner/testrepo/hooks", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -252,7 +253,6 @@ func webhookTestServer(t *testing.T, sendEvents func(conn *websocket.Conn)) *htt
 		case http.MethodPatch:
 			w.WriteHeader(http.StatusOK)
 			w.Write([]byte(`{}`))
-			// Signal that the webhook is active, so events can be sent.
 			select {
 			case <-activated:
 			default:
@@ -266,25 +266,18 @@ func webhookTestServer(t *testing.T, sendEvents func(conn *websocket.Conn)) *htt
 	})
 
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
-		conn, err := websocket.Accept(w, r, nil)
+		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
-			t.Logf("ws accept error: %v", err)
+			t.Logf("ws upgrade error: %v", err)
 			return
 		}
-		wsConn = conn
-		defer conn.CloseNow()
-		// Wait until the webhook is activated before sending events.
+		defer conn.Close()
 		<-activated
 		sendEvents(conn)
 	})
 
 	srv = httptest.NewServer(mux)
-	t.Cleanup(func() {
-		srv.Close()
-		if wsConn != nil {
-			wsConn.CloseNow()
-		}
-	})
+	t.Cleanup(srv.Close)
 	return srv
 }
 
@@ -296,14 +289,14 @@ func TestWaitForReply_MarkerMode(t *testing.T) {
 	ev.Comment.Body = "user reply"
 	ev.Comment.User.Login = "someone"
 
-	srv := webhookTestServer(t, func(conn *websocket.Conn) {
+	srv := webhookTestServer(t, func(conn *gorillaWS.Conn) {
 		body, _ := json.Marshal(ev)
-		env := wsEnvelope{Header: http.Header{}, Body: body}
-		data, _ := json.Marshal(env)
-		conn.Write(context.Background(), websocket.MessageText, data)
-		// Read ack, then block until client disconnects
-		conn.Read(context.Background())
-		conn.Read(context.Background())
+		env := wsEventReceived{Header: http.Header{}, Body: body}
+		conn.WriteJSON(env)
+		// Read ack then block
+		var ack wsEventResponse
+		conn.ReadJSON(&ack)
+		conn.ReadJSON(&ack)
 	})
 
 	identity := markerIdentity()
@@ -317,7 +310,6 @@ func TestWaitForReply_MarkerMode(t *testing.T) {
 }
 
 func TestWaitForReply_BotMode(t *testing.T) {
-	// First event: the bot's own comment (should be skipped)
 	botEv := webhookEvent{}
 	botEv.Action = "created"
 	botEv.Issue.Number = 1
@@ -325,7 +317,6 @@ func TestWaitForReply_BotMode(t *testing.T) {
 	botEv.Comment.Body = "bot response"
 	botEv.Comment.User.Login = "my-bot"
 
-	// Second event: the human's reply (should be returned)
 	humanEv := webhookEvent{}
 	humanEv.Action = "created"
 	humanEv.Issue.Number = 1
@@ -333,17 +324,15 @@ func TestWaitForReply_BotMode(t *testing.T) {
 	humanEv.Comment.Body = "human reply"
 	humanEv.Comment.User.Login = "human-user"
 
-	srv := webhookTestServer(t, func(conn *websocket.Conn) {
-		ctx := context.Background()
-		for _, ev := range []webhookEvent{botEv, humanEv} {
-			body, _ := json.Marshal(ev)
-			env := wsEnvelope{Header: http.Header{}, Body: body}
-			data, _ := json.Marshal(env)
-			conn.Write(ctx, websocket.MessageText, data)
-			conn.Read(ctx) // read ack
+	srv := webhookTestServer(t, func(conn *gorillaWS.Conn) {
+		var ack wsEventResponse
+		for _, event := range []webhookEvent{botEv, humanEv} {
+			body, _ := json.Marshal(event)
+			env := wsEventReceived{Header: http.Header{}, Body: body}
+			conn.WriteJSON(env)
+			conn.ReadJSON(&ack)
 		}
-		// Block until client disconnects
-		conn.Read(ctx)
+		conn.ReadJSON(&ack) // block until client disconnects
 	})
 
 	identity := botIdentity()
@@ -357,9 +346,7 @@ func TestWaitForReply_BotMode(t *testing.T) {
 }
 
 func TestWaitForReply_Timeout(t *testing.T) {
-	// WebSocket sends no matching events — should time out
-	srv := webhookTestServer(t, func(conn *websocket.Conn) {
-		// Send an event for a different issue (won't match)
+	srv := webhookTestServer(t, func(conn *gorillaWS.Conn) {
 		ev := webhookEvent{}
 		ev.Action = "created"
 		ev.Issue.Number = 999
@@ -368,12 +355,12 @@ func TestWaitForReply_Timeout(t *testing.T) {
 		ev.Comment.User.Login = "someone"
 
 		body, _ := json.Marshal(ev)
-		env := wsEnvelope{Header: http.Header{}, Body: body}
-		data, _ := json.Marshal(env)
-		conn.Write(context.Background(), websocket.MessageText, data)
-		// Hold the connection open until the client disconnects
+		env := wsEventReceived{Header: http.Header{}, Body: body}
+		_ = conn.WriteJSON(env)
+		// Hold connection open but respect a read deadline so test can exit
+		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 		for {
-			_, _, err := conn.Read(context.Background())
+			_, _, err := conn.ReadMessage()
 			if err != nil {
 				return
 			}

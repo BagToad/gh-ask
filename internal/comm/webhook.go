@@ -10,10 +10,23 @@ import (
 	"strings"
 	"time"
 
-	"github.com/coder/websocket"
+	gorillaWS "github.com/gorilla/websocket"
 )
 
-// webhookEvent represents an issue_comment event received via the WebSocket relay.
+// wsEventReceived matches the format GitHub's webhook relay sends.
+type wsEventReceived struct {
+	Header http.Header
+	Body   json.RawMessage
+}
+
+// wsEventResponse is the ack sent back to the relay.
+type wsEventResponse struct {
+	Status int
+	Header http.Header
+	Body   []byte
+}
+
+// webhookEvent represents an issue_comment event payload.
 type webhookEvent struct {
 	Action string `json:"action"`
 	Issue  struct {
@@ -28,20 +41,12 @@ type webhookEvent struct {
 	} `json:"comment"`
 }
 
-// wsEnvelope is the wrapper GitHub sends over the WebSocket.
-type wsEnvelope struct {
-	Header http.Header     `json:"Header"`
-	Body   json.RawMessage `json:"Body"`
-}
-
 // hookResponse is the response from creating a CLI webhook.
 type hookResponse struct {
 	ID    int    `json:"id"`
 	URL   string `json:"url"`
 	WsURL string `json:"ws_url"`
 }
-
-var ackJSON = []byte(`{"Status":200,"Header":{},"Body":"ok"}`)
 
 func createWebhook(ctx context.Context, httpClient *http.Client, apiBase, owner, repo, authToken string, events []string) (hookResponse, error) {
 	payload := map[string]interface{}{
@@ -135,9 +140,24 @@ func isAgentWebhookComment(ev webhookEvent, identity Identity) bool {
 	}
 }
 
+// dialWS connects to the webhook relay WebSocket using the same approach as gh-webhook.
+func dialWS(wsURL, authToken string) (*gorillaWS.Conn, error) {
+	h := make(http.Header)
+	h.Set("Authorization", authToken)
+	c, resp, err := gorillaWS.DefaultDialer.Dial(wsURL, h)
+	if err != nil {
+		if resp != nil {
+			body, _ := io.ReadAll(resp.Body)
+			return nil, fmt.Errorf("code: %d - body: %s - err: %w", resp.StatusCode, body, err)
+		}
+		return nil, err
+	}
+	return c, nil
+}
+
 func waitForReplyViaWebhook(
 	ctx context.Context,
-	httpClient *http.Client,
+	_ *http.Client,
 	apiBase, owner, repo, authToken string,
 	issueNum int,
 	afterCommentID int64,
@@ -148,70 +168,108 @@ func waitForReplyViaWebhook(
 		identity.Marker = defaultMarker
 	}
 
-	hook, err := createWebhook(ctx, httpClient, apiBase, owner, repo, authToken, []string{"issue_comment"})
+	whClient := &http.Client{}
+
+	hook, err := createWebhook(ctx, whClient, apiBase, owner, repo, authToken, []string{"issue_comment"})
 	if err != nil {
 		return "", fmt.Errorf("setting up webhook relay: %w", err)
 	}
-	defer deleteWebhook(context.Background(), httpClient, hook.URL, authToken) //nolint:errcheck
+	defer deleteWebhook(context.Background(), whClient, hook.URL, authToken) //nolint:errcheck
 
 	if hook.WsURL == "" {
 		return "", fmt.Errorf("webhook relay: no ws_url returned (is this a GitHub.com repo?)")
 	}
 
-	wsCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	conn, _, err := websocket.Dial(wsCtx, hook.WsURL, &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": []string{"token " + authToken}},
-	})
-	if err != nil {
-		return "", fmt.Errorf("connecting to webhook relay: %w", err)
-	}
-	defer conn.CloseNow() //nolint:errcheck
-
-	if err := activateWebhook(ctx, httpClient, hook.URL, authToken); err != nil {
+	if err := activateWebhook(ctx, whClient, hook.URL, authToken); err != nil {
 		return "", err
 	}
 
-	for {
-		_, data, err := conn.Read(wsCtx)
-		if err != nil {
-			if wsCtx.Err() != nil {
-				if ctx.Err() != nil {
-					return "", ctx.Err()
-				}
+	deadlineTime := time.Now().Add(timeout)
+
+	// Retry loop matching gh-webhook's reconnection pattern.
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			if time.Now().After(deadlineTime) {
 				return "", fmt.Errorf("timed out waiting for reply on issue #%d", issueNum)
 			}
-			return "", fmt.Errorf("reading from webhook relay: %w", err)
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			default:
+			}
+			time.Sleep(5 * time.Second)
 		}
 
-		var env wsEnvelope
-		if err := json.Unmarshal(data, &env); err != nil {
-			continue // skip malformed messages
+		reply, err := listenForReply(ctx, deadlineTime, hook.WsURL, authToken, issueNum, afterCommentID, identity)
+		if err != nil {
+			if time.Now().After(deadlineTime) {
+				return "", fmt.Errorf("timed out waiting for reply on issue #%d", issueNum)
+			}
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			default:
+			}
+			continue
+		}
+		return reply, nil
+	}
+	return "", fmt.Errorf("webhook relay connection failed after 3 attempts for issue #%d", issueNum)
+}
+
+func listenForReply(ctx context.Context, deadlineTime time.Time, wsURL, authToken string, issueNum int, afterCommentID int64, identity Identity) (string, error) {
+	conn, err := dialWS(wsURL, authToken)
+	if err != nil {
+		return "", fmt.Errorf("connecting to webhook relay: %w", err)
+	}
+	defer conn.Close()
+
+	// Gorilla's ReadJSON doesn't respect context, so set a read deadline
+	// that aligns with our timeout. The goroutine watches for context
+	// cancellation to close the connection early.
+	conn.SetReadDeadline(deadlineTime)
+
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			conn.Close()
+		case <-done:
+		}
+	}()
+
+	for {
+		var ev wsEventReceived
+		if err := conn.ReadJSON(&ev); err != nil {
+			if time.Now().After(deadlineTime) {
+				return "", fmt.Errorf("timed out waiting for reply on issue #%d", issueNum)
+			}
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			default:
+			}
+			return "", err
 		}
 
-		var ev webhookEvent
-		if err := json.Unmarshal(env.Body, &ev); err != nil {
+		// Parse the event body.
+		var event webhookEvent
+		if err := json.Unmarshal(ev.Body, &event); err != nil {
+			_ = conn.WriteJSON(&wsEventResponse{Status: 200, Header: make(http.Header), Body: []byte("OK")})
 			continue
 		}
 
-		// Ack every message to keep the relay happy.
-		_ = conn.Write(wsCtx, websocket.MessageText, ackJSON)
+		// Ack every message.
+		_ = conn.WriteJSON(&wsEventResponse{Status: 200, Header: make(http.Header), Body: []byte("OK")})
 
-		if ev.Action != "created" {
+		if event.Action != "created" || event.Issue.Number != issueNum || event.Comment.ID <= afterCommentID {
 			continue
 		}
-		if ev.Issue.Number != issueNum {
-			continue
-		}
-		if ev.Comment.ID <= afterCommentID {
-			continue
-		}
-		if isAgentWebhookComment(ev, identity) {
+		if isAgentWebhookComment(event, identity) {
 			continue
 		}
 
-		// defer conn.CloseNow() handles cleanup
-		return ev.Comment.Body, nil
+		return event.Comment.Body, nil
 	}
 }
