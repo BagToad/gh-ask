@@ -105,7 +105,7 @@ func buildComm(f *cmdutil.Factory) (comm.Communicator, error) {
 	identity := comm.Identity{Mode: "marker"}
 
 	if cfg.BotLogin != "" {
-		botToken, tokenErr := comm.TokenForUser(cfg.BotLogin)
+		botToken, tokenErr := comm.TokenForUser(cfg.BotLogin, "")
 		if tokenErr != nil {
 			return nil, fmt.Errorf("bot auth: %w", tokenErr)
 		}

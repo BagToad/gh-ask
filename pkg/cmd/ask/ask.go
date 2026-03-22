@@ -129,7 +129,7 @@ func buildComm(f *cmdutil.Factory) (comm.Communicator, error) {
 
 	if cfg.BotLogin != "" {
 		// Bot mode: resolve token from gh's secure keyring via the bot's username
-		botToken, tokenErr := comm.TokenForUser(cfg.BotLogin)
+		botToken, tokenErr := comm.TokenForUser(cfg.BotLogin, "")
 		if tokenErr != nil {
 			return nil, fmt.Errorf("bot auth: %w", tokenErr)
 		}

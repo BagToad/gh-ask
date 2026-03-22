@@ -34,32 +34,47 @@ func TokenHTTPClient(token string) *http.Client {
 	}
 }
 
-// TokenForUser resolves a GitHub auth token for the given username by shelling
-// out to `gh auth token --user <login>`. This leverages gh's secure keyring storage
-// so tokens never need to be stored in gh-ask config files.
-func TokenForUser(login string) (string, error) {
+// ghAuthAccount represents one account from `gh auth status --json hosts`.
+type ghAuthAccount struct {
+	Host        string `json:"host"`
+	Login       string `json:"login"`
+	State       string `json:"state"`
+	TokenSource string `json:"tokenSource"`
+}
+
+// TokenForUser resolves a GitHub auth token for the given login on the given
+// host. It parses `gh auth status --json hosts` to validate the account, then
+// calls `gh auth token --user --hostname` to retrieve the token from gh's
+// secure keyring. No tokens are stored in gh-ask config files.
+//
+// If host is empty, defaults to "github.com".
+func TokenForUser(login, host string) (string, error) {
+	if host == "" {
+		host = "github.com"
+	}
 	ghExe := ghPath()
 
-	// Validate the account is logged in by checking gh auth status.
-	if err := validateUserLoggedIn(ghExe, login); err != nil {
+	// Validate the account is logged in on the correct host.
+	if err := validateUserOnHost(ghExe, login, host); err != nil {
 		return "", err
 	}
 
-	cmd := exec.Command(ghExe, "auth", "token", "--user", login)
+	// Retrieve the token from gh's keyring.
+	cmd := exec.Command(ghExe, "auth", "token", "--user", login, "--hostname", host)
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("failed to get token for user %q: %w", login, err)
+		return "", fmt.Errorf("failed to get token for %q on %s: %w", login, host, err)
 	}
 	token := strings.TrimSpace(string(out))
 	if token == "" {
-		return "", fmt.Errorf("no token found for user %q: run 'gh auth login' with this account first", login)
+		return "", fmt.Errorf("empty token for %q on %s: run 'gh auth login' with this account", login, host)
 	}
 	return token, nil
 }
 
-// validateUserLoggedIn parses `gh auth status --json hosts` to confirm
-// the given login exists and is in a "success" state.
-func validateUserLoggedIn(ghExe, login string) error {
+// validateUserOnHost parses `gh auth status --json hosts` to confirm the given
+// login exists on the specified host and is in a "success" state.
+func validateUserOnHost(ghExe, login, host string) error {
 	cmd := exec.Command(ghExe, "auth", "status", "--json", "hosts")
 	out, err := cmd.Output()
 	if err != nil {
@@ -67,26 +82,26 @@ func validateUserLoggedIn(ghExe, login string) error {
 	}
 
 	var status struct {
-		Hosts map[string][]struct {
-			Login string `json:"login"`
-			State string `json:"state"`
-		} `json:"hosts"`
+		Hosts map[string][]ghAuthAccount `json:"hosts"`
 	}
 	if err := json.Unmarshal(out, &status); err != nil {
 		return fmt.Errorf("parsing auth status: %w", err)
 	}
 
-	for _, accounts := range status.Hosts {
-		for _, a := range accounts {
-			if strings.EqualFold(a.Login, login) {
-				if a.State == "success" {
-					return nil
-				}
-				return fmt.Errorf("account %q is in state %q: re-run 'gh auth login' for this account", login, a.State)
+	accounts, ok := status.Hosts[host]
+	if !ok {
+		return fmt.Errorf("host %q not found in 'gh auth status': run 'gh auth login --hostname %s' first", host, host)
+	}
+
+	for _, a := range accounts {
+		if strings.EqualFold(a.Login, login) {
+			if a.State == "success" {
+				return nil
 			}
+			return fmt.Errorf("account %q on %s is in state %q: re-run 'gh auth login'", login, host, a.State)
 		}
 	}
-	return fmt.Errorf("account %q not found in 'gh auth status': run 'gh auth login' with this account first", login)
+	return fmt.Errorf("account %q not found on host %s: run 'gh auth login' with this account on that host", login, host)
 }
 
 func ghPath() string {

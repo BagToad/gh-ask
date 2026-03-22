@@ -63,7 +63,7 @@ func mcpRun(opts *MCPOptions) error {
 		identity := comm.Identity{Mode: "marker"}
 
 		if cfg.BotLogin != "" {
-			botToken, tokenErr := comm.TokenForUser(cfg.BotLogin)
+			botToken, tokenErr := comm.TokenForUser(cfg.BotLogin, "")
 			if tokenErr != nil {
 				return nil, fmt.Errorf("bot auth: %w", tokenErr)
 			}
