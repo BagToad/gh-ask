@@ -23,28 +23,35 @@ type Identity struct {
 
 // GitHubComm implements Communicator using the GitHub Issues API.
 type GitHubComm struct {
-	client     *github.Client
-	httpClient *http.Client
-	authToken  string
-	apiBase    string
-	owner      string
-	repo       string
-	identity   Identity
+	client       *github.Client
+	httpClient   *http.Client
+	authToken    string // token used for issues/comments (bot token in bot mode)
+	webhookToken string // token used for webhook management (always the repo owner's token)
+	apiBase      string
+	owner        string
+	repo         string
+	identity     Identity
 }
 
 // NewGitHubComm creates a GitHubComm with the given HTTP client and repo details.
-func NewGitHubComm(httpClient *http.Client, authToken, owner, repo string, identity Identity) *GitHubComm {
+// webhookToken should be the repo owner's token (required for webhook admin).
+// In marker mode, authToken and webhookToken are typically the same.
+func NewGitHubComm(httpClient *http.Client, authToken, webhookToken, owner, repo string, identity Identity) *GitHubComm {
 	if identity.Marker == "" {
 		identity.Marker = defaultMarker
 	}
+	if webhookToken == "" {
+		webhookToken = authToken
+	}
 	return &GitHubComm{
-		client:     github.NewClient(httpClient),
-		httpClient: httpClient,
-		authToken:  authToken,
-		apiBase:    defaultAPIBase,
-		owner:      owner,
-		repo:       repo,
-		identity:   identity,
+		client:       github.NewClient(httpClient),
+		httpClient:   httpClient,
+		authToken:    authToken,
+		webhookToken: webhookToken,
+		apiBase:      defaultAPIBase,
+		owner:        owner,
+		repo:         repo,
+		identity:     identity,
 	}
 }
 
@@ -110,7 +117,7 @@ func (g *GitHubComm) CloseIssue(ctx context.Context, issueNum int) error {
 }
 
 func (g *GitHubComm) WaitForReply(ctx context.Context, issueNum int, afterCommentID int64, timeout time.Duration) (string, error) {
-	return waitForReplyViaWebhook(ctx, g.httpClient, g.apiBase, g.owner, g.repo, g.authToken, issueNum, afterCommentID, g.identity, timeout)
+	return waitForReplyViaWebhook(ctx, g.httpClient, g.apiBase, g.owner, g.repo, g.webhookToken, issueNum, afterCommentID, g.identity, timeout)
 }
 
 func (g *GitHubComm) prepareCommentBody(body string) string {

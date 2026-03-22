@@ -128,18 +128,22 @@ func buildComm(f *cmdutil.Factory) (comm.Communicator, error) {
 	identity := comm.Identity{Mode: "marker"}
 
 	if cfg.BotLogin != "" {
-		// Bot mode: resolve token from gh's secure keyring via the bot's username
+		// Bot mode: bot token for issues/comments, owner token for webhooks
 		botToken, tokenErr := comm.TokenForUser(cfg.BotLogin, "")
 		if tokenErr != nil {
 			return nil, fmt.Errorf("bot auth: %w", tokenErr)
 		}
+		ownerToken, ownerErr := f.AuthToken()
+		if ownerErr != nil {
+			return nil, fmt.Errorf("owner auth (needed for webhooks): %w", ownerErr)
+		}
 		httpClient = comm.TokenHTTPClient(botToken)
 		identity = comm.Identity{Mode: "bot", BotLogin: cfg.BotLogin, Mention: cfg.Mention}
 
-		return comm.NewGitHubComm(httpClient, botToken, owner, repo, identity), nil
+		return comm.NewGitHubComm(httpClient, botToken, ownerToken, owner, repo, identity), nil
 	}
 
-	// Marker mode: use the user's gh auth token
+	// Marker mode: use the user's gh auth token for everything
 	httpClient, err = f.HttpClient()
 	if err != nil {
 		return nil, err
@@ -149,5 +153,5 @@ func buildComm(f *cmdutil.Factory) (comm.Communicator, error) {
 		return nil, fmt.Errorf("auth token: %w", err)
 	}
 
-	return comm.NewGitHubComm(httpClient, authToken, owner, repo, identity), nil
+	return comm.NewGitHubComm(httpClient, authToken, "", owner, repo, identity), nil
 }

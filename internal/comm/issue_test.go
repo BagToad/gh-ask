@@ -17,7 +17,7 @@ import (
 
 func newTestComm(reg *httpmock.Registry, identity Identity) *GitHubComm {
 	httpClient := &http.Client{Transport: reg}
-	return NewGitHubComm(httpClient, "test-token", "testowner", "testrepo", identity)
+	return NewGitHubComm(httpClient, "test-token", "", "testowner", "testrepo", identity)
 }
 
 func markerIdentity() Identity {
