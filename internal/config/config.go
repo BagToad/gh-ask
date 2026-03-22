@@ -71,14 +71,10 @@ func Save(cfg *Config) error {
 
 	if err := v.WriteConfig(); err != nil {
 		var notFound viper.ConfigFileNotFoundError
-		if errors.As(err, &notFound) {
+		if errors.As(err, &notFound) || os.IsNotExist(err) {
 			return v.SafeWriteConfig()
 		}
-		// WriteConfig returns a plain error when file doesn't exist; try SafeWrite as fallback.
-		if os.IsNotExist(err) {
-			return v.SafeWriteConfig()
-		}
-		return v.SafeWriteConfig()
+		return fmt.Errorf("writing config: %w", err)
 	}
 	return nil
 }
