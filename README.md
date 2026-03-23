@@ -47,7 +47,7 @@ gh ask setup
 **2. Ask a question (blocks until you reply):**
 
 ```sh
-gh ask ask "Should I refactor the auth module or add tests first?"
+gh ask question "Should I refactor the auth module or add tests first?"
 # ⏳ Waiting for reply on issue #1...
 # → You get a push notification on GitHub Mobile
 # → Reply from your phone
@@ -65,7 +65,7 @@ gh ask post "Deploy to staging complete — 3 warnings, see issue #42"
 
 | Command | Description | Example |
 |---------|-------------|---------|
-| `ask <question>` | Ask a question, wait for reply | `gh ask ask "Approve this refactor?" -t 30m` |
+| `question <question>` (alias: `q`) | Ask a question, wait for reply | `gh ask question "Approve this refactor?" -t 30m` |
 | `post <message>` | Send notification (no wait) | `gh ask post "Build failed" -i 5` |
 | `setup` | Interactive first-time configuration | `gh ask setup` |
 | `config` | View current config | `gh ask config` |
@@ -142,17 +142,6 @@ gh auth login  # authenticate as the bot user
 gh ask config set bot_login MyBotAccount
 gh ask config set mention yourusername
 ```
-
-## Security
-
-gh-ask uses GitHub Issues as the transport layer. This means:
-
-- **HTTPS everywhere** — all communication goes through the GitHub API
-- **Private repos** — use a private repo and only you (and your agent) can see the conversation
-- **No new trust boundary** — if you already trust GitHub with your code, no additional surface area
-- **Existing auth** — uses your `gh` CLI token; no new credentials to manage
-- **No tokens in config** — bot mode resolves tokens at runtime via `gh auth token --user`, leveraging gh's secure OS keyring
-- **Ephemeral webhooks** — the CLI creates a short-lived webhook relay for real-time replies and tears it down immediately after use
 
 ## Development
 

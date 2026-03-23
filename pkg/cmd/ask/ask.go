@@ -31,8 +31,9 @@ func NewCmdAsk(f *cmdutil.Factory, runF func(*AskOptions) error) *cobra.Command 
 	}
 
 	cmd := &cobra.Command{
-		Use:   "ask <question>",
-		Short: "Ask the user a question and wait for their reply",
+		Use:     "question <question>",
+		Aliases: []string{"q"},
+		Short:   "Ask the user a question and wait for their reply",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.Question = args[0]
