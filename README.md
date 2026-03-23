@@ -6,6 +6,9 @@ Agent ↔ human communication via GitHub Issues.
 
 Agents ask questions by creating GitHub Issues. You reply from GitHub Mobile (or web).
 
+<img width="937" height="371" alt="image" src="https://github.com/user-attachments/assets/dfb704aa-51ff-4b1a-84e1-91cbc30edfac" />
+
+
 ## How it works
 
 ```
