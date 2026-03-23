@@ -145,6 +145,8 @@ gh ask config set bot_login MyBotAccount
 gh ask config set mention yourusername
 ```
 
+> **Note:** When `bot_login` is set, gh-ask resolves the bot's token at runtime by executing `gh auth token --user <bot_login> --hostname <host>`. The `gh` CLI must be installed and both accounts must be authenticated via `gh auth login`. No tokens are stored in gh-ask's config files.
+
 ## Development
 
 ```sh
