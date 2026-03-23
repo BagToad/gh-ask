@@ -1,5 +1,7 @@
 # gh-ask
 
+> **⚠️ Experimental** — This project is a proof of concept. Expect rough edges.
+
 Agent ↔ human communication via GitHub Issues.
 
 Agents ask questions by creating GitHub Issues. You reply from GitHub Mobile (or web).
