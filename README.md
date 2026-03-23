@@ -2,9 +2,9 @@
 
 > **⚠️ Experimental** — This project is a proof of concept. Expect rough edges.
 
-Agent ↔ human communication via GitHub Issues.
+Agent / CLI ↔ human communication via GitHub Issues.
 
-Agents ask questions by creating GitHub Issues. You reply from GitHub Mobile (or web).
+Agents ask questions by running the CLI or MCP. This creates an issue. You reply on the issue from GitHub Mobile (or web).
 
 <img width="937" height="371" alt="image" src="https://github.com/user-attachments/assets/dfb704aa-51ff-4b1a-84e1-91cbc30edfac" />
 
